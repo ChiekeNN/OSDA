@@ -42,9 +42,9 @@ export const TRUSTEES: TrusteeProfile[] = [
   },
   {
     community: "Iwollo",
-    name: "High Chief Obinna Aneke",
+    name: "High Chief Obinna Anieke",
     role: "Member",
-    image: "/images/osda-administration/iwollo-obinna-aneke.jpg",
+    image: "/images/osda-administration/iwollo-obinna-anieke.jpg",
   },
 ];
 
