@@ -44,7 +44,6 @@ export const LEADERSHIP_2014_TO_2018: Leadership2014Profile[] = [
     id: "treasurer",
     name: "High Chief Obidon",
     role: "Treasurer",
-    image: "/images/osda-leadership-2014-2018/high-chief-obidon.jpg",
   },
   {
     id: "publicity-secretary",
