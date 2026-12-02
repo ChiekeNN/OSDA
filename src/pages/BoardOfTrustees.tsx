@@ -20,7 +20,7 @@ function TrusteeCard({
           src={image}
           alt={`Portrait of ${name}`}
           loading="lazy"
-          className="h-72 w-full bg-sand object-cover object-center"
+          className="h-72 w-full bg-sand object-cover object-top"
         />
       ) : (
         <div
@@ -86,7 +86,7 @@ export default function BoardOfTrustees() {
                 src={BOARD_SECRETARY.image}
                 alt={`Portrait of ${BOARD_SECRETARY.name}`}
                 loading="lazy"
-                className="h-72 w-full object-cover object-center md:h-full"
+                className="h-72 w-full object-cover object-top md:h-full"
               />
             </div>
             <div className="flex flex-col justify-center px-7 py-9 md:col-span-8 md:px-12">

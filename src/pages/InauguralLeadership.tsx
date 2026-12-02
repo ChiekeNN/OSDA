@@ -36,7 +36,7 @@ export default function InauguralLeadership() {
                       src={leader.image}
                       alt={`Portrait of ${leader.name}`}
                       loading="lazy"
-                      className="h-72 w-full bg-sand object-cover object-center"
+                      className="h-72 w-full bg-sand object-cover object-top"
                     />
                   ) : (
                     <div

@@ -25,7 +25,7 @@ export default function Leadership2014To2018() {
                       src={leader.image}
                       alt={`Portrait of ${leader.name}`}
                       loading="lazy"
-                      className="h-72 w-full bg-sand object-cover object-center"
+                      className="h-72 w-full bg-sand object-cover object-top"
                     />
                   ) : (
                     <div
