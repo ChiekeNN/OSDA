@@ -1,9 +1,8 @@
-name: Diagnose news network
+name: Diagnose news publisher
 on:
   push:
     paths:
       - .github/workflows/news-diagnose.yml
-      - diagnose-news.tmp.mjs
 permissions:
   contents: read
 jobs:
@@ -14,4 +13,13 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: 22
-      - run: node diagnose-news.tmp.mjs
+      - run: npm ci
+      - name: Run publisher with a placeholder key to expose failure point
+        run: |
+          set +e
+          OPENAI_API_KEY=diagnostic-placeholder npm run news:publish > /tmp/news-output.txt 2>&1
+          code=$?
+          echo "exit=$code"
+          tail -c 6000 /tmp/news-output.txt | sed 's/%/%25/g; s/\r/%0D/g' | awk '{printf "%%0A%s", $0}' > /tmp/news-escaped.txt
+          echo "::notice title=Publisher diagnostic (exit $code)::$(cat /tmp/news-escaped.txt)"
+          exit 0
