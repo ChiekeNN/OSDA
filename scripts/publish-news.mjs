@@ -3,12 +3,68 @@ import { readFile, writeFile } from "node:fs/promises";
 const NEWS_FILE = new URL("../src/data/news.json", import.meta.url);
 const BYLINE = "OSDA News Correspondence";
 const CATEGORIES = ["Enugu & Region", "Nigeria", "Africa", "World"];
-const FEED_QUERIES = {
-  "Enugu & Region": 'Enugu OR Ezeagu OR Oghe Nigeria when:2d',
-  Nigeria: 'Nigeria latest news politics economy sport when:2d',
-  Africa: 'Africa latest news development sport when:2d',
-  World: 'world top news when:2d',
+const BROWSER_HEADERS = {
+  "user-agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0 Safari/537.36",
+  accept: "text/html,application/xhtml+xml,application/xml;q=0.9,image/avif,image/webp,*/*;q=0.8",
+  "accept-language": "en-GB,en;q=0.9",
 };
+const MAX_CANDIDATE_AGE_MS = 96 * 60 * 60 * 1000;
+const MIN_ARTICLE_CHARACTERS = 900;
+const MAX_CANDIDATES_PER_CATEGORY = 7;
+const SOURCE_NAMES = {
+  "www.premiumtimesng.com": "Premium Times",
+  "dailypost.ng": "Daily Post",
+  "www.vanguardngr.com": "Vanguard",
+  "guardian.ng": "The Guardian Nigeria",
+  "www.channelstv.com": "Channels Television",
+  "www.thecable.ng": "TheCable",
+  "businessday.ng": "BusinessDay",
+  "leadership.ng": "Leadership",
+  "dailytrust.com": "Daily Trust",
+  "punchng.com": "Punch",
+  "www.thesun.ng": "The Sun",
+  "nairametrics.com": "Nairametrics",
+  "newtelegraphng.com": "New Telegraph",
+  "www.africanews.com": "Africanews",
+  "www.bbc.com": "BBC",
+  "www.bbc.co.uk": "BBC",
+  "www.aljazeera.com": "Al Jazeera",
+  "apnews.com": "Associated Press",
+  "www.reuters.com": "Reuters",
+  "www.france24.com": "France 24",
+};
+const CATEGORY_SOURCES = {
+  "Enugu & Region": [
+    { type: "bing", query: "Enugu Nigeria", market: "en-NG" },
+    { type: "bing", query: "Enugu State government", market: "en-NG" },
+    { type: "feed", url: "https://www.premiumtimesng.com/feed", localOnly: true },
+    { type: "feed", url: "https://www.vanguardngr.com/feed/", localOnly: true },
+  ],
+  Nigeria: [
+    { type: "bing", query: "Nigeria news", market: "en-NG" },
+    { type: "bing", query: "Nigeria politics economy", market: "en-NG" },
+    { type: "feed", url: "https://www.channelstv.com/feed/" },
+    { type: "feed", url: "https://www.premiumtimesng.com/feed" },
+    { type: "feed", url: "https://www.vanguardngr.com/feed/" },
+  ],
+  Africa: [
+    { type: "bing", query: "Africa news", market: "en-GB" },
+    { type: "bing", query: "Africa politics economy development", market: "en-GB" },
+    { type: "feed", url: "https://www.africanews.com/feed/" },
+    { type: "feed", url: "https://feeds.bbci.co.uk/news/world/africa/rss.xml" },
+    { type: "feed", url: "https://www.aljazeera.com/xml/rss/all.xml" },
+  ],
+  World: [
+    { type: "bing", query: "world latest news", market: "en-GB" },
+    { type: "bing", query: "international news", market: "en-US" },
+    { type: "feed", url: "https://feeds.bbci.co.uk/news/world/rss.xml" },
+    { type: "feed", url: "https://www.aljazeera.com/xml/rss/all.xml" },
+    { type: "feed", url: "https://www.france24.com/en/rss" },
+  ],
+};
+const LOCAL_PATTERN = /\b(enugu|ezeagu|oghe|nsukka|nkanu|ninth mile|coal city)\b/i;
+const NON_NEWS_PATTERN = /\b(live blog|live updates?|news bulletin|newspaper headlines?|news roundup|top \d+ news|where to read|what we know|explainer|opinion|editorial|review|quiz|podcast|watch:|video:|photos?:)\b/i;
+const BAD_IMAGE_PATTERN = /(?:^|[/_-])(logo|favicon|sprite|placeholder|default|avatar|icon|blank|pixel)(?:[/_.-]|$)|\.svg(?:$|\?)/i;
 
 function decodeEntities(value = "") {
   return value
@@ -76,7 +132,7 @@ function extractArticleText(html = "") {
   const articleBody = html.match(/"articleBody"\s*:\s*"((?:\\.|[^"\\])*)"/i);
   if (articleBody) {
     try {
-      return JSON.parse(`"${articleBody[1]}"`).replace(/\s+/g, " ").trim().slice(0, 5000);
+      return JSON.parse(`"${articleBody[1]}"`).replace(/\s+/g, " ").trim().slice(0, 6000);
     } catch {
       // Fall back to visible page text when structured data is not valid JSON.
     }
@@ -94,56 +150,223 @@ function extractArticleText(html = "") {
     .join(" ")
     .replace(/\s+/g, " ")
     .trim()
-    .slice(0, 5000);
+    .slice(0, 6000);
 }
 
-async function getCandidates(category, query) {
-  const feedUrl = new URL("https://news.google.com/rss/search");
-  feedUrl.searchParams.set("q", query);
-  feedUrl.searchParams.set("hl", "en-NG");
-  feedUrl.searchParams.set("gl", "NG");
-  feedUrl.searchParams.set("ceid", "NG:en");
-  const response = await fetch(feedUrl, { signal: AbortSignal.timeout(15000) });
-  if (!response.ok) throw new Error(`News feed returned ${response.status} for ${category}`);
-  const xml = await response.text();
-  const items = [...xml.matchAll(/<item\b[^>]*>([\s\S]*?)<\/item>/gi)].slice(0, 6);
-  const unique = new Map();
-  for (const [, item] of items) {
-    const title = readTag(item, "title");
-    const url = readTag(item, "link");
-    const description = readTag(item, "description");
-    const source = readTag(item, "source");
-    const publishedAt = readTag(item, "pubDate");
-    const key = title.toLowerCase().replace(/[^a-z0-9]+/g, " ").trim();
-    if (title && url && !unique.has(key)) unique.set(key, { category, title, url, source, publishedAt, description });
+function friendlySource(url) {
+  try {
+    const hostname = new URL(url).hostname.toLowerCase();
+    return SOURCE_NAMES[hostname] || hostname.replace(/^www\./, "");
+  } catch {
+    return "";
   }
+}
 
-  return Promise.all([...unique.values()].slice(0, 5).map(async (candidate) => {
+function isRecent(value) {
+  if (!value) return true;
+  const timestamp = Date.parse(value);
+  if (Number.isNaN(timestamp)) return true;
+  return Date.now() - timestamp <= MAX_CANDIDATE_AGE_MS;
+}
+
+function isLikelyNewsStory(candidate) {
+  const text = `${candidate.title} ${candidate.description || ""}`;
+  if (NON_NEWS_PATTERN.test(text)) return false;
+  try {
+    const url = new URL(candidate.url);
+    if (/\/(?:feed|rss|tag|tags|topic|topics|author|search|category|categories)(?:\/|$)/i.test(url.pathname)) return false;
+    if (/^\/(?:news|world|africa|sport|sports|business)?\/?$/i.test(url.pathname)) return false;
+  } catch {
+    return false;
+  }
+  return true;
+}
+
+function isUsableImageUrl(value) {
+  if (!value?.startsWith("https://")) return false;
+  try {
+    const url = new URL(value);
+    if (/(?:^|\.)googleusercontent\.com$|(?:^|\.)gstatic\.com$|(?:^|\.)google\.com$/i.test(url.hostname)) return false;
+    return !BAD_IMAGE_PATTERN.test(url.pathname);
+  } catch {
+    return false;
+  }
+}
+
+async function fetchWithRetry(url, options = {}, attempts = 2) {
+  let lastError;
+  for (let attempt = 0; attempt < attempts; attempt += 1) {
     try {
-      const page = await fetch(candidate.url, {
+      const response = await fetch(url, {
+        ...options,
         redirect: "follow",
-        headers: { "user-agent": "OSDA-NewsResearch/1.0 (editorial verification)" },
-        signal: AbortSignal.timeout(12000),
+        headers: { ...BROWSER_HEADERS, ...options.headers },
+        signal: AbortSignal.timeout(options.timeout ?? 20000),
       });
-      if (page.ok) {
-        const html = await page.text();
-        candidate.articleText = extractArticleText(html).slice(0, 3500);
-        candidate.sourceUrl = page.url || candidate.url;
-        const imageUrl = readMeta(html, "og:image") || readMeta(html, "twitter:image");
-        if (imageUrl) {
-          try {
-            candidate.imageUrl = new URL(imageUrl, candidate.sourceUrl).href;
-          } catch {
-            candidate.imageUrl = "";
-          }
-        }
-        candidate.imageAlt = readMeta(html, "og:image:alt") || readMeta(html, "twitter:image:alt");
-      }
+      if (response.ok) return response;
+      lastError = new Error(`Request returned ${response.status} for ${url}`);
+      if (response.status === 403 || response.status === 404) break;
     } catch (error) {
-      console.warn(`Could not retrieve full source text for: ${candidate.title}`);
+      lastError = error;
     }
-    return candidate;
-  }));
+  }
+  throw lastError;
+}
+
+function readFeedItems(xml) {
+  return [...xml.matchAll(/<item\b[^>]*>([\s\S]*?)<\/item>/gi)].map((match) => {
+    const item = match[1];
+    return {
+      title: readTag(item, "title"),
+      link: readTag(item, "link"),
+      description: readTag(item, "description"),
+      source: readTag(item, "source"),
+      publishedAt: readTag(item, "pubDate") || readTag(item, "dc:date"),
+    };
+  });
+}
+
+async function collectSearchCandidates(source) {
+  const feedUrl = new URL("https://www.bing.com/news/search");
+  feedUrl.searchParams.set("q", source.query);
+  feedUrl.searchParams.set("format", "rss");
+  feedUrl.searchParams.set("mkt", source.market);
+  const response = await fetchWithRetry(feedUrl.href);
+  const items = readFeedItems(await response.text());
+  return items.map((item) => {
+    let directUrl = "";
+    try {
+      directUrl = new URL(item.link).searchParams.get("url") || "";
+    } catch {
+      directUrl = "";
+    }
+    return {
+      ...item,
+      url: directUrl,
+      source: friendlySource(directUrl),
+      description: item.description,
+    };
+  });
+}
+
+async function collectFeedCandidates(source, category) {
+  const response = await fetchWithRetry(source.url);
+  const items = readFeedItems(await response.text());
+  return items
+    .filter((item) => item.link && item.title)
+    .filter((item) => !source.localOnly || LOCAL_PATTERN.test(`${item.title} ${item.description}`))
+    .map((item) => ({
+      ...item,
+      url: item.link,
+      source: item.source || friendlySource(source.url),
+      category,
+    }));
+}
+
+async function collectRawCandidates(category) {
+  const collected = [];
+  for (const source of CATEGORY_SOURCES[category]) {
+    try {
+      const items = source.type === "bing"
+        ? await collectSearchCandidates(source)
+        : await collectFeedCandidates(source, category);
+      collected.push(...items);
+    } catch (error) {
+      console.warn(`Could not read ${source.type === "bing" ? source.query : source.url}: ${error.message}`);
+    }
+  }
+  const seenTitles = new Set();
+  const seenUrls = new Set();
+  return collected.filter((candidate) => {
+    if (!candidate.url?.startsWith("http") || !candidate.title || !isRecent(candidate.publishedAt)) return false;
+    if (category === "Enugu & Region" && !LOCAL_PATTERN.test(`${candidate.title} ${candidate.description}`)) return false;
+    if (!isLikelyNewsStory(candidate)) return false;
+    const titleKey = candidate.title.toLowerCase().replace(/[^a-z0-9]+/g, " ").trim();
+    let urlKey = candidate.url;
+    try {
+      const url = new URL(candidate.url);
+      urlKey = `${url.hostname}${url.pathname}`.replace(/\/$/, "");
+    } catch {
+      return false;
+    }
+    if (seenTitles.has(titleKey) || seenUrls.has(urlKey)) return false;
+    seenTitles.add(titleKey);
+    seenUrls.add(urlKey);
+    return true;
+  }).slice(0, 20);
+}
+
+async function validatePhoto(imageUrl) {
+  try {
+    const response = await fetchWithRetry(imageUrl, { timeout: 30000 }, 1);
+    const contentType = (response.headers.get("content-type") || "").split(";")[0].trim().toLowerCase();
+    if (!["image/jpeg", "image/png", "image/webp"].includes(contentType)) return false;
+    const bytes = Buffer.from(await response.arrayBuffer());
+    return bytes.length >= 15000 && bytes.length <= 12_000_000;
+  } catch {
+    return false;
+  }
+}
+
+async function enrichCandidate(candidate, category) {
+  try {
+    const response = await fetchWithRetry(candidate.url, { timeout: 20000 });
+    const html = await response.text();
+    const sourceUrl = response.url || candidate.url;
+    if (/\/(?:feed|rss)(?:\/|$)/i.test(new URL(sourceUrl).pathname)) return null;
+    const articleText = extractArticleText(html);
+    if (articleText.length < MIN_ARTICLE_CHARACTERS) return null;
+    const rawImage = readMeta(html, "og:image") || readMeta(html, "twitter:image");
+    if (!rawImage) return null;
+    let imageUrl;
+    try {
+      imageUrl = new URL(rawImage, sourceUrl).href;
+    } catch {
+      return null;
+    }
+    if (!isUsableImageUrl(imageUrl) || !(await validatePhoto(imageUrl))) return null;
+    return {
+      category,
+      title: candidate.title,
+      description: candidate.description || readMeta(html, "og:description"),
+      source: candidate.source || friendlySource(sourceUrl),
+      publishedAt: candidate.publishedAt,
+      sourceUrl,
+      articleText: articleText.slice(0, 3500),
+      imageUrl,
+      imageAlt: readMeta(html, "og:image:alt") || readMeta(html, "twitter:image:alt"),
+    };
+  } catch {
+    return null;
+  }
+}
+
+async function mapWithConcurrency(items, limit, mapper) {
+  const results = new Array(items.length);
+  let index = 0;
+  async function worker() {
+    while (index < items.length) {
+      const current = index;
+      index += 1;
+      results[current] = await mapper(items[current]);
+    }
+  }
+  await Promise.all(Array.from({ length: Math.min(limit, items.length) }, worker));
+  return results;
+}
+
+async function getCandidates(category) {
+  const raw = await collectRawCandidates(category);
+  const enriched = await mapWithConcurrency(raw, 5, (candidate) => enrichCandidate(candidate, category));
+  const seenSources = new Set();
+  const seenPhotos = new Set();
+  return enriched.filter((candidate) => {
+    if (!candidate) return false;
+    if (seenSources.has(candidate.sourceUrl) || seenPhotos.has(candidate.imageUrl)) return false;
+    seenSources.add(candidate.sourceUrl);
+    seenPhotos.add(candidate.imageUrl);
+    return true;
+  }).slice(0, MAX_CANDIDATES_PER_CATEGORY);
 }
 
 function countWords(value) {
@@ -235,6 +458,7 @@ async function generateArticles(candidates, date) {
             "Never invent details, quotations, dates, figures, motives, or responses. Attribute allegations and official claims clearly.",
             "Do not reproduce source wording. Do not include external links, source lists, or a different byline in the articles.",
             "If a candidate lacks enough reliable detail for a full article, choose another sufficiently supported candidate in the same category.",
+            "Select current news reporting, not evergreen explainers, opinion pieces, live blogs, or general topic pages.",
             "Return JSON only, with an articles array containing exactly one item for each requested category.",
             "Each item must have: title (string), category (string), excerpt (one or two sentences), body (array of 3 to 5 substantial paragraphs), sourceUrl (exact sourceUrl from the selected candidate), imageUrl (exact imageUrl from that same candidate), and imageAlt (one concise accessible sentence based on the candidate image metadata).",
             "Each article body should be 190 to 300 words, not a short news brief. Make clear what is known, what is a claim, and what remains undecided.",
@@ -266,14 +490,7 @@ async function generateArticles(candidates, date) {
 }
 
 async function downloadNewsPhoto(article) {
-  const response = await fetch(article.imageUrl, {
-    redirect: "follow",
-    headers: { "user-agent": "OSDA-NewsResearch/1.0 (editorial photo download)" },
-    signal: AbortSignal.timeout(45000),
-  });
-  if (!response.ok) {
-    throw new Error(`Photo source returned ${response.status} for “${article.title}”.`);
-  }
+  const response = await fetchWithRetry(article.imageUrl, { timeout: 45000 }, 2);
   const contentType = (response.headers.get("content-type") || "").split(";")[0].trim().toLowerCase();
   const extensions = { "image/jpeg": "jpg", "image/png": "png", "image/webp": "webp" };
   const extension = extensions[contentType];
@@ -303,14 +520,24 @@ if (CATEGORIES.every((category) => todaysCategories.has(category))) {
 console.log(`Collecting candidate reporting for the ${date} OSDA news edition.`);
 const grouped = await Promise.all(CATEGORIES.map(async (category) => [
   category,
-  await getCandidates(category, FEED_QUERIES[category]),
+  await getCandidates(category),
 ]));
 const candidates = Object.fromEntries(grouped);
 for (const category of CATEGORIES) {
-  candidates[category] = candidates[category].filter((candidate) => candidate.imageUrl?.startsWith("https://"));
+  console.log(`${category}: ${candidates[category].length} verified candidates with full text and photos.`);
   if (candidates[category].length < 2) {
     throw new Error(`Not enough recent reporting with usable photos for ${category}; refusing to publish without real images.`);
   }
+}
+
+if (process.env.NEWS_DRY_RUN === "1") {
+  for (const category of CATEGORIES) {
+    for (const candidate of candidates[category]) {
+      console.log(`VERIFIED ${category} | ${candidate.source} | ${candidate.title} | text=${candidate.articleText.length} | ${candidate.sourceUrl} | ${candidate.imageUrl}`);
+    }
+  }
+  console.log("Dry run complete; no articles were generated and no files were changed.");
+  process.exit(0);
 }
 
 const articleDrafts = await generateArticles(candidates, date);

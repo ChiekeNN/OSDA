@@ -3,7 +3,7 @@ on:
   push:
     paths:
       - .github/workflows/news-diagnose.yml
-      - scripts/publish-debug.tmp.mjs
+      - scripts/publish-news.mjs
 permissions:
   contents: read
 jobs:
@@ -15,5 +15,5 @@ jobs:
         with:
           node-version: 22
       - run: npm ci
-      - name: Collect candidates and test image downloads
-        run: node scripts/publish-debug.tmp.mjs
+      - name: Verify candidate collection without calling the writing service
+        run: NEWS_DRY_RUN=1 npm run news:publish
