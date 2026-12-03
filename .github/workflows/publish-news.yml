@@ -1,11 +1,22 @@
 name: Publish scheduled OSDA news
 
 on:
-  # GitHub Actions uses UTC. 05:00 UTC is 06:00 in Lagos, leaving time for
-  # article preparation and the automatic Vercel deployment before 07:00 WAT.
+  # GitHub Actions uses UTC. Monday 05:00 UTC is 06:00 in Lagos, leaving time
+  # to aggregate the previous week's reporting and deploy before 07:00 WAT.
   schedule:
-    - cron: "0 5 * * 0,1,3,5"
+    - cron: "0 5 * * 1"
   workflow_dispatch:
+    inputs:
+      dry_run:
+        description: "Validate sources without generating or publishing articles"
+        required: false
+        default: false
+        type: boolean
+      edition_date:
+        description: "Optional Monday edition date (YYYY-MM-DD) for testing"
+        required: false
+        default: ""
+        type: string
 
 permissions:
   contents: write
@@ -18,7 +29,7 @@ jobs:
   publish:
     if: github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
-    timeout-minutes: 20
+    timeout-minutes: 30
     steps:
       - name: Check out the live branch
         uses: actions/checkout@v4
@@ -34,11 +45,13 @@ jobs:
       - name: Install project dependencies
         run: npm ci
 
-      - name: Prepare this edition’s four original full stories
+      - name: Prepare this week’s original full stories
         run: npm run news:publish
         env:
           OPENAI_API_KEY: ${{ secrets.OPENAI_API_KEY }}
           OPENAI_MODEL: gpt-4o-mini
+          NEWS_DRY_RUN: ${{ inputs.dry_run && '1' || '' }}
+          NEWS_EDITION_DATE: ${{ inputs.edition_date || '' }}
 
       - name: Verify the updated site builds
         run: npm run build
@@ -53,7 +66,7 @@ jobs:
             echo "changed=false" >> "$GITHUB_OUTPUT"
             echo "No new issue was added."
           else
-            git commit -m "Publish OSDA news issue $(date -u +%F)"
+            git commit -m "Publish OSDA weekly news edition $(date -u +%F)"
             git push origin HEAD:main
             echo "changed=true" >> "$GITHUB_OUTPUT"
           fi
