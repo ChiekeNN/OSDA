@@ -4,6 +4,7 @@ on:
     paths:
       - .github/workflows/news-diagnose.yml
       - scripts/publish-news.mjs
+      - scripts/publish-debug.tmp.mjs
 permissions:
   contents: read
 jobs:
