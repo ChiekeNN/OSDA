@@ -66,10 +66,10 @@ const CATEGORY_SOURCES = {
 const LOCAL_PATTERN = /\b(enugu|ezeagu|oghe|nsukka|nkanu|ninth mile|coal city)\b/i;
 const NON_NEWS_PATTERN = /\b(live blog|live updates?|news bulletin|newspaper headlines?|news roundup|top \d+ news|where to read|what we know|explainer|opinion|editorial|review|quiz|podcast|watch:|video:|photos?:)\b/i;
 const BAD_IMAGE_PATTERN = /(?:^|[/_-])(logo|favicon|sprite|placeholder|default|avatar|icon|blank|pixel)(?:[/_.-]|$)|\.svg(?:$|\?)/i;
-const DEBUG = { raw: {}, rejections: {} };
+const REJECTIONS = {};
 function reject(category, reason) {
-  DEBUG.rejections[category] ??= {};
-  DEBUG.rejections[category][reason] = (DEBUG.rejections[category][reason] || 0) + 1;
+  REJECTIONS[category] ??= {};
+  REJECTIONS[category][reason] = (REJECTIONS[category][reason] || 0) + 1;
   return null;
 }
 
@@ -315,7 +315,6 @@ async function collectFeedCandidates(source, category) {
 
 async function collectRawCandidates(category) {
   const collected = [];
-  DEBUG.raw[category] = { collected: 0, filtered: 0 };
   for (const source of CATEGORY_SOURCES[category]) {
     try {
       const items = source.type === "bing"
@@ -326,11 +325,10 @@ async function collectRawCandidates(category) {
       console.warn(`Could not read ${source.type === "bing" ? source.query : source.url}: ${error.message}`);
     }
   }
-  DEBUG.raw[category].collected = collected.length;
   const seenTitles = new Set();
   const seenUrls = new Set();
   const filtered = collected.filter((candidate) => {
-    if (!candidate.url?.startsWith("http") || !candidate.title) { DEBUG.raw[category].filtered += 1; return false; }
+    if (!candidate.url?.startsWith("http") || !candidate.title) return false;
     if (!isRecent(candidate.publishedAt)) return false;
     if (category === "Enugu & Region" && !LOCAL_PATTERN.test(`${candidate.title} ${candidate.description}`)) return false;
     if (!isLikelyNewsStory(candidate)) return false;
@@ -347,7 +345,6 @@ async function collectRawCandidates(category) {
     seenUrls.add(urlKey);
     return true;
   }).slice(0, 16);
-  DEBUG.raw[category].afterFilter = filtered.length;
   return filtered;
 }
 
@@ -373,11 +370,6 @@ async function enrichCandidate(candidate, category) {
     const sourceUrl = response.url || candidate.url;
     const pageTitle = readMeta(html, "og:title") || (html.match(/<title[^>]*>([\s\S]*?)<\/title>/i)?.[1] ?? "");
     if (!titleMatches(candidate.title, pageTitle)) return reject(category, "title-mismatch");
-    DEBUG.samples ??= {};
-    DEBUG.samples[category] ??= [];
-    if (DEBUG.samples[category].length < 16) {
-      DEBUG.samples[category].push({ url: candidate.url, final: sourceUrl, status: response.status, length: html.length, title: pageTitle.slice(0, 80) });
-    }
     if (/\/(?:feed|rss)(?:\/|$)/i.test(new URL(sourceUrl).pathname)) return reject(category, "feed-url");
     const articleText = extractArticleText(html);
     if (articleText.length < MIN_ARTICLE_CHARACTERS) return reject(category, `short-text-${articleText.length}`);
@@ -595,15 +587,13 @@ for (const category of CATEGORIES) {
 }
 for (const category of CATEGORIES) {
   console.log(`${category}: ${candidates[category].length} verified candidates with full text and photos.`);
-  console.log(`::notice title=DEBUG ${category}::${JSON.stringify({ raw: DEBUG.raw[category], rejections: DEBUG.rejections[category], verified: candidates[category].length, samples: DEBUG.samples?.[category] })}`);
   if (candidates[category].length < 2) {
-    console.log(`::error title=NEWS PIPELINE::Not enough verified candidates for ${category}. Debug: ${JSON.stringify({ raw: DEBUG.raw, rejections: DEBUG.rejections })}`);
+    console.error(`Rejected candidates for ${category}: ${JSON.stringify(REJECTIONS[category] || {})}`);
     throw new Error(`Not enough recent reporting with usable photos for ${category}; refusing to publish without real images.`);
   }
 }
 
 if (process.env.NEWS_DRY_RUN === "1") {
-  console.log(`::notice title=DEBUG SUMMARY::${JSON.stringify({ raw: DEBUG.raw, rejections: DEBUG.rejections })}`);
   for (const category of CATEGORIES) {
     for (const candidate of candidates[category]) {
       console.log(`::notice title=VERIFIED ${category}::${candidate.source} | ${candidate.title} | text=${candidate.articleText.length} | ${candidate.sourceUrl} | ${candidate.imageUrl}`);
