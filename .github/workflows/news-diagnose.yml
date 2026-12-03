@@ -3,6 +3,7 @@ on:
   push:
     paths:
       - .github/workflows/news-diagnose.yml
+      - scripts/publish-debug.tmp.mjs
 permissions:
   contents: read
 jobs:
