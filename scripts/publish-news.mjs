@@ -8,9 +8,11 @@ const BROWSER_HEADERS = {
   accept: "text/html,application/xhtml+xml,application/xml;q=0.9,image/avif,image/webp,*/*;q=0.8",
   "accept-language": "en-GB,en;q=0.9",
 };
-const MAX_CANDIDATE_AGE_MS = 96 * 60 * 60 * 1000;
+const WEEKLY_STORY_LIMIT = 20;
+const STORIES_PER_CATEGORY = 5;
+const MIN_STORIES_PER_CATEGORY = 2;
 const MIN_ARTICLE_CHARACTERS = 900;
-const MAX_CANDIDATES_PER_CATEGORY = 7;
+const MAX_CANDIDATES_PER_CATEGORY = 12;
 const SOURCE_NAMES = {
   "www.premiumtimesng.com": "Premium Times",
   "dailypost.ng": "Daily Post",
@@ -67,6 +69,7 @@ const LOCAL_PATTERN = /\b(enugu|ezeagu|oghe|nsukka|nkanu|ninth mile|coal city)\b
 const NON_NEWS_PATTERN = /\b(live blog|live updates?|news bulletin|newspaper headlines?|news roundup|top \d+ news|where to read|what we know|explainer|opinion|editorial|review|quiz|podcast|watch:|video:|photos?:)\b/i;
 const BAD_IMAGE_PATTERN = /(?:^|[/_-])(logo|favicon|sprite|placeholder|default|avatar|icon|blank|pixel)(?:[/_.-]|$)|\.svg(?:$|\?)/i;
 const REJECTIONS = {};
+let REPORTING_WINDOW = { start: "", end: "" };
 function reject(category, reason) {
   REJECTIONS[category] ??= {};
   REJECTIONS[category][reason] = (REJECTIONS[category][reason] || 0) + 1;
@@ -126,15 +129,54 @@ function readEnclosureImage(xml = "") {
   return media ? decodeEntities(media[1]) : "";
 }
 
-function localDate() {
+function lagosDate(value = new Date()) {
   const parts = new Intl.DateTimeFormat("en-CA", {
     timeZone: "Africa/Lagos",
     year: "numeric",
     month: "2-digit",
     day: "2-digit",
-  }).formatToParts(new Date());
-  const values = Object.fromEntries(parts.map(({ type, value }) => [type, value]));
+  }).formatToParts(value);
+  const values = Object.fromEntries(parts.map(({ type, value: part }) => [type, part]));
   return `${values.year}-${values.month}-${values.day}`;
+}
+
+function localDate() {
+  return process.env.NEWS_EDITION_DATE?.trim() || lagosDate();
+}
+
+function previousWeekWindow(editionDate) {
+  const edition = new Date(`${editionDate}T12:00:00Z`);
+  const start = new Date(edition);
+  start.setUTCDate(start.getUTCDate() - 7);
+  const end = new Date(edition);
+  end.setUTCDate(end.getUTCDate() - 1);
+  return { start: start.toISOString().slice(0, 10), end: end.toISOString().slice(0, 10) };
+}
+
+function publishedDateInLagos(value) {
+  if (!value) return "";
+  const timestamp = Date.parse(value);
+  if (Number.isNaN(timestamp)) return "";
+  return lagosDate(new Date(timestamp));
+}
+
+function isWithinWindow(value, window) {
+  const date = publishedDateInLagos(value);
+  return Boolean(date) && date >= window.start && date <= window.end;
+}
+
+function readPublishedDate(html = "") {
+  const metaDate = readMeta(html, "article:published_time")
+    || readMeta(html, "datepublished")
+    || readMeta(html, "publish-date")
+    || readMeta(html, "date")
+    || readMeta(html, "pubdate");
+  if (metaDate) return metaDate;
+  const jsonLd = html.match(/"datePublished"\s*:\s*"([^"]+)"/i)
+    || html.match(/"dateCreated"\s*:\s*"([^"]+)"/i);
+  if (jsonLd) return jsonLd[1];
+  const time = html.match(/<time\b[^>]*datetime="([^"]+)"/i);
+  return time ? time[1] : "";
 }
 
 function slugify(value) {
@@ -180,13 +222,6 @@ function friendlySource(url) {
   } catch {
     return "";
   }
-}
-
-function isRecent(value) {
-  if (!value) return true;
-  const timestamp = Date.parse(value);
-  if (Number.isNaN(timestamp)) return true;
-  return Date.now() - timestamp <= MAX_CANDIDATE_AGE_MS;
 }
 
 function isLikelyNewsStory(candidate) {
@@ -329,7 +364,7 @@ async function collectRawCandidates(category) {
   const seenUrls = new Set();
   const filtered = collected.filter((candidate) => {
     if (!candidate.url?.startsWith("http") || !candidate.title) return false;
-    if (!isRecent(candidate.publishedAt)) return false;
+    if (candidate.publishedAt && !isWithinWindow(candidate.publishedAt, REPORTING_WINDOW)) return false;
     if (category === "Enugu & Region" && !LOCAL_PATTERN.test(`${candidate.title} ${candidate.description}`)) return false;
     if (!isLikelyNewsStory(candidate)) return false;
     const titleKey = candidate.title.toLowerCase().replace(/[^a-z0-9]+/g, " ").trim();
@@ -370,6 +405,8 @@ async function enrichCandidate(candidate, category) {
     const sourceUrl = response.url || candidate.url;
     const pageTitle = readMeta(html, "og:title") || (html.match(/<title[^>]*>([\s\S]*?)<\/title>/i)?.[1] ?? "");
     if (!titleMatches(candidate.title, pageTitle)) return reject(category, "title-mismatch");
+    const pagePublishedAt = readPublishedDate(html) || candidate.publishedAt;
+    if (!pagePublishedAt || !isWithinWindow(pagePublishedAt, REPORTING_WINDOW)) return reject(category, "outside-reporting-week");
     if (/\/(?:feed|rss)(?:\/|$)/i.test(new URL(sourceUrl).pathname)) return reject(category, "feed-url");
     const articleText = extractArticleText(html);
     if (articleText.length < MIN_ARTICLE_CHARACTERS) return reject(category, `short-text-${articleText.length}`);
@@ -388,7 +425,7 @@ async function enrichCandidate(candidate, category) {
       title: candidate.title,
       description: candidate.description || readMeta(html, "og:description"),
       source: candidate.source || friendlySource(sourceUrl),
-      publishedAt: candidate.publishedAt,
+      publishedAt: pagePublishedAt,
       sourceUrl,
       articleText: articleText.slice(0, 3500),
       imageUrl,
@@ -436,17 +473,16 @@ function countWords(value) {
   return value.trim().split(/\s+/).filter(Boolean).length;
 }
 
-function validateGeneratedArticles(value, date, candidates) {
-  if (!value || !Array.isArray(value.articles) || value.articles.length !== 4) {
-    throw new Error("The news model must return exactly four complete stories.");
+function validateCategoryArticles(value, category, date, candidates) {
+  const expected = Math.min(STORIES_PER_CATEGORY, candidates[category].length);
+  if (!value || !Array.isArray(value.articles) || value.articles.length !== expected) {
+    throw new Error(`The news model must return exactly ${expected} complete stories for ${category}.`);
   }
-  const seenCategories = new Set();
   const seenPhotoUrls = new Set();
   return value.articles.map((article) => {
-    if (!CATEGORIES.includes(article.category) || seenCategories.has(article.category)) {
-      throw new Error("The generated issue must contain one story in each agreed category.");
+    if (article.category !== category) {
+      throw new Error(`A generated story in the ${category} batch has the wrong category.`);
     }
-    seenCategories.add(article.category);
     if (typeof article.title !== "string" || article.title.length < 15 || article.title.length > 120) {
       throw new Error("A generated headline is missing or outside the allowed length.");
     }
@@ -463,14 +499,14 @@ function validateGeneratedArticles(value, date, candidates) {
     if (typeof article.sourceUrl !== "string" || typeof article.imageUrl !== "string") {
       throw new Error(`A verified source photo is missing for “${article.title}”.`);
     }
-    const selectedSource = candidates[article.category].find(
+    const selectedSource = candidates[category].find(
       (candidate) => candidate.sourceUrl === article.sourceUrl && candidate.imageUrl === article.imageUrl,
     );
     if (!selectedSource) {
       throw new Error(`The source photo for “${article.title}” does not match a collected report.`);
     }
     if (seenPhotoUrls.has(selectedSource.imageUrl)) {
-      throw new Error("Each story in an issue must have its own source photo.");
+      throw new Error(`Each story in the ${category} batch must have its own source photo.`);
     }
     seenPhotoUrls.add(selectedSource.imageUrl);
     if (typeof article.imageAlt !== "string" || article.imageAlt.length < 20 || article.imageAlt.length > 220) {
@@ -480,7 +516,7 @@ function validateGeneratedArticles(value, date, candidates) {
     return {
       slug,
       title: article.title.trim(),
-      category: article.category,
+      category,
       publishedAt: date,
       byline: BYLINE,
       excerpt: article.excerpt.trim(),
@@ -494,13 +530,14 @@ function validateGeneratedArticles(value, date, candidates) {
   });
 }
 
-async function generateArticles(candidates, date) {
+async function generateCategoryArticles(category, candidates, date) {
   const apiKey = process.env.OPENAI_API_KEY;
   if (!apiKey) {
     throw new Error("OPENAI_API_KEY is not configured. Add it as a GitHub Actions repository secret before enabling scheduled publishing.");
   }
 
   const model = process.env.OPENAI_MODEL || "gpt-4o-mini";
+  const expected = Math.min(STORIES_PER_CATEGORY, candidates[category].length);
   const response = await fetch("https://api.openai.com/v1/chat/completions", {
     method: "POST",
     headers: {
@@ -511,7 +548,7 @@ async function generateArticles(candidates, date) {
       model,
       temperature: 0.2,
       response_format: { type: "json_object" },
-      max_tokens: 5000,
+      max_tokens: 7000,
       messages: [
         {
           role: "system",
@@ -520,12 +557,12 @@ async function generateArticles(candidates, date) {
             "Write full, clear, neutral news articles using only facts supported by the supplied source material.",
             "Never invent details, quotations, dates, figures, motives, or responses. Attribute allegations and official claims clearly.",
             "Do not reproduce source wording. Do not include external links, source lists, or a different byline in the articles.",
-            "If a candidate lacks enough reliable detail for a full article, choose another sufficiently supported candidate in the same category.",
-            "Select current news reporting, not evergreen explainers, opinion pieces, live blogs, or general topic pages.",
-            "Return JSON only, with an articles array containing exactly one item for each requested category.",
+            "If a candidate lacks enough reliable detail for a full article, choose another sufficiently supported candidate from the same category.",
+            "Select current news reporting from the supplied reporting week, not evergreen explainers, opinion pieces, live blogs, or general topic pages.",
+            `Return JSON only, with an articles array containing exactly ${expected} items, all in the ${category} category. Do not repeat the same event or source.`,
             "Each item must have: title (string), category (string), excerpt (one or two sentences), body (array of 3 to 5 substantial paragraphs), sourceUrl (exact sourceUrl from the selected candidate), imageUrl (exact imageUrl from that same candidate), and imageAlt (one concise accessible sentence based on the candidate image metadata).",
             "Each article body should be 190 to 300 words, not a short news brief. Make clear what is known, what is a claim, and what remains undecided.",
-            "Use only the supplied candidate photo URLs. Select a candidate with a relevant editorial photograph; do not invent, alter, or generate an image. Never choose a graphic, logo, chart, or unrelated thumbnail. Do not include image source URLs in reader-facing article text.",
+            "Use only the supplied candidate photo URLs. Select candidates with relevant editorial photographs; do not invent, alter, or generate an image. Never choose a graphic, logo, chart, or unrelated thumbnail. Do not include image source URLs in reader-facing article text.",
             "If a candidate photo's alt text is supplied, use that information for imageAlt. If it is absent, describe only what is supported by the candidate headline and source description; do not invent visible details. Be respectful with tragedies and children.",
           ].join(" "),
         },
@@ -533,9 +570,11 @@ async function generateArticles(candidates, date) {
           role: "user",
           content: JSON.stringify({
             editionDate: date,
-            requiredCategories: CATEGORIES,
-            candidates,
-            outputInstructions: "Create one original full article per category. Select a candidate with a relevant real photo, and return its exact sourceUrl and imageUrl values. Keep source addresses out of the reader-facing story text.",
+            reportingWeek: REPORTING_WINDOW,
+            category,
+            requiredStories: expected,
+            candidates: candidates[category],
+            outputInstructions: `Create ${expected} original full articles in the ${category} category for this weekly edition. Select candidates with relevant real photos, and return exact sourceUrl and imageUrl values. Keep source addresses out of the reader-facing story text.`,
           }),
         },
       ],
@@ -548,8 +587,8 @@ async function generateArticles(candidates, date) {
   }
   const result = await response.json();
   const content = result.choices?.[0]?.message?.content;
-  if (!content) throw new Error("The news writing service returned no article content.");
-  return validateGeneratedArticles(JSON.parse(content), date, candidates);
+  if (!content) throw new Error(`The news writing service returned no article content for ${category}.`);
+  return validateCategoryArticles(JSON.parse(content), category, date, candidates);
 }
 
 async function downloadNewsPhoto(article) {
@@ -573,37 +612,42 @@ async function downloadNewsPhoto(article) {
 }
 
 const date = localDate();
+REPORTING_WINDOW = previousWeekWindow(date);
 const existing = JSON.parse(await readFile(NEWS_FILE, "utf8"));
-const todaysCategories = new Set(existing.filter((article) => article.publishedAt === date).map((article) => article.category));
-if (process.env.NEWS_DRY_RUN !== "1" && CATEGORIES.every((category) => todaysCategories.has(category))) {
-  console.log(`An issue for ${date} already exists; no duplicate will be generated.`);
+const existingEdition = existing.filter((article) => article.publishedAt === date);
+if (process.env.NEWS_DRY_RUN !== "1" && existingEdition.length >= MIN_STORIES_PER_CATEGORY * CATEGORIES.length) {
+  console.log(`An edition for ${date} already exists; no duplicate will be generated.`);
   process.exit(0);
 }
 
-console.log(`Collecting candidate reporting for the ${date} OSDA news edition.`);
+console.log(`Collecting reporting from ${REPORTING_WINDOW.start} through ${REPORTING_WINDOW.end} for the ${date} weekly edition.`);
 const candidates = {};
 for (const category of CATEGORIES) {
   candidates[category] = await getCandidates(category);
 }
 for (const category of CATEGORIES) {
   console.log(`${category}: ${candidates[category].length} verified candidates with full text and photos.`);
-  if (candidates[category].length < 2) {
+  if (candidates[category].length < MIN_STORIES_PER_CATEGORY) {
     console.error(`Rejected candidates for ${category}: ${JSON.stringify(REJECTIONS[category] || {})}`);
-    throw new Error(`Not enough recent reporting with usable photos for ${category}; refusing to publish without real images.`);
+    throw new Error(`Not enough reporting from the previous week for ${category}; refusing to publish an incomplete edition.`);
   }
 }
 
 if (process.env.NEWS_DRY_RUN === "1") {
   for (const category of CATEGORIES) {
     for (const candidate of candidates[category]) {
-      console.log(`::notice title=VERIFIED ${category}::${candidate.source} | ${candidate.title} | text=${candidate.articleText.length} | ${candidate.sourceUrl} | ${candidate.imageUrl}`);
+      console.log(`::notice title=VERIFIED ${category}::${candidate.source} | ${candidate.title} | published=${candidate.publishedAt} | text=${candidate.articleText.length} | ${candidate.sourceUrl} | ${candidate.imageUrl}`);
     }
   }
-  console.log("Dry run complete; no articles were generated and no files were changed.");
+  console.log(`Dry run complete for ${date} (reporting ${REPORTING_WINDOW.start} to ${REPORTING_WINDOW.end}); no files changed.`);
   process.exit(0);
 }
 
-const articleDrafts = await generateArticles(candidates, date);
+const articleDrafts = [];
+for (const category of CATEGORIES) {
+  const drafts = await generateCategoryArticles(category, candidates, date);
+  articleDrafts.push(...drafts);
+}
 console.log("Downloading story-related photos from the selected reporting sources.");
 const newArticles = await Promise.all(articleDrafts.map(downloadNewsPhoto));
 const next = [...newArticles, ...existing];
@@ -614,4 +658,4 @@ const deduplicated = next.filter((article) => {
   return true;
 });
 await writeFile(NEWS_FILE, `${JSON.stringify(deduplicated, null, 2)}\n`, "utf8");
-console.log(`Added ${newArticles.length} full stories for ${date}: ${CATEGORIES.join(", ")}.`);
+console.log(`Added ${newArticles.length} full stories for the ${date} weekly edition: ${CATEGORIES.join(", ")}.`);

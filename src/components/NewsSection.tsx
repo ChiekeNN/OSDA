@@ -19,7 +19,7 @@ export default function NewsSection() {
                 News from home <span className="italic text-pine">and beyond.</span>
               </h2>
               <p className="mt-4 max-w-2xl leading-relaxed text-ink/60">
-                Recent stories with related photographs from Enugu, Nigeria, Africa and around the world.
+                This week’s edition with related photographs from Enugu, Nigeria, Africa and around the world.
               </p>
             </div>
             <Link to="/news" className="btn btn-line w-fit">
@@ -39,7 +39,7 @@ export default function NewsSection() {
 
         {newestDate && (
           <p className="mt-9 text-[10px] font-semibold uppercase tracking-[0.18em] text-ink/40">
-            Showing {homeStories.length} recent {homeStories.length === 1 ? "story" : "stories"} · updated {formatNewsDate(newestDate)} · previous stories remain in the archive
+            Showing {homeStories.length} {homeStories.length === 1 ? "story" : "stories"} from this week’s edition · updated {formatNewsDate(newestDate)} · previous editions remain in the archive
           </p>
         )}
       </div>
