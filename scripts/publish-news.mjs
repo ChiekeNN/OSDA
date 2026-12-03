@@ -341,6 +341,11 @@ async function enrichCandidate(candidate, category) {
     const response = await fetchWithRetry(candidateUrl.href, { timeout: 20000 });
     const html = await response.text();
     const sourceUrl = response.url || candidate.url;
+    DEBUG.samples ??= {};
+    DEBUG.samples[category] ??= [];
+    if (DEBUG.samples[category].length < 16) {
+      DEBUG.samples[category].push({ url: candidate.url, final: sourceUrl, status: response.status, length: html.length, title: (readMeta(html, "og:title") || "").slice(0, 80) });
+    }
     if (/\/(?:feed|rss)(?:\/|$)/i.test(new URL(sourceUrl).pathname)) return reject(category, "feed-url");
     const articleText = extractArticleText(html);
     if (articleText.length < MIN_ARTICLE_CHARACTERS) return reject(category, `short-text-${articleText.length}`);
