@@ -36,12 +36,12 @@ export default function InauguralLeadership() {
                       src={leader.image}
                       alt={`Portrait of ${leader.name}`}
                       loading="lazy"
-                      className="h-72 w-full bg-sand object-cover object-top"
+                      className="aspect-[4/5] w-full bg-sand object-cover"
                     />
                   ) : (
                     <div
                       aria-hidden="true"
-                      className="flex h-72 items-center justify-center bg-forest/5 font-display text-6xl font-semibold text-pine/35"
+                      className="flex aspect-[4/5] items-center justify-center bg-forest/5 font-display text-6xl font-semibold text-pine/35"
                     >
                       {leader.role.slice(0, 1)}
                     </div>

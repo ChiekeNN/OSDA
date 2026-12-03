@@ -24,7 +24,7 @@ export default function Leadership2018To2021() {
                     src={leader.image}
                     alt={`Portrait of ${leader.name}`}
                     loading="lazy"
-                    className="h-72 w-full bg-sand object-cover object-top"
+                    className="aspect-[4/5] w-full bg-sand object-cover"
                   />
                   <div className="p-6">
                     <p className="eyebrow">{leader.role}</p>
