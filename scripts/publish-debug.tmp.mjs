@@ -315,13 +315,13 @@ for (const category of CATEGORIES) {
 
 for (const category of CATEGORIES) {
   for (const c of candidates[category]) {
-    console.log(`CANDIDATE ${category} | text=${(c.articleText||"").length} | image=${c.imageUrl || "NONE"} | source=${c.sourceUrl || c.url}`);
+    console.log(`::notice title=Candidate::${category} | text=${(c.articleText||"").length} | image=${c.imageUrl || "NONE"} | source=${c.sourceUrl || c.url}`);
     if (c.imageUrl) {
       try {
         const r = await fetch(c.imageUrl, { redirect: "follow", headers: { "user-agent": "Mozilla/5.0" }, signal: AbortSignal.timeout(15000) });
         const b = Buffer.from(await r.arrayBuffer());
-        console.log(`IMAGE status=${r.status} type=${r.headers.get("content-type")} bytes=${b.length}`);
-      } catch (e) { console.log(`IMAGE ERROR ${e.message}`); }
+        console.log(`::notice title=Image::status=${r.status} type=${r.headers.get("content-type")} bytes=${b.length} url=${c.imageUrl}`);
+      } catch (e) { console.log(`::notice title=ImageError::${e.message} url=${c.imageUrl}`); }
     }
   }
 }
