@@ -48,15 +48,15 @@ const CATEGORY_SOURCES = {
     { type: "feed", url: "https://www.vanguardngr.com/feed/" },
   ],
   Africa: [
-    { type: "bing", query: "Africa news", market: "en-GB" },
-    { type: "bing", query: "Africa politics economy development", market: "en-GB" },
+    { type: "bing", query: "Kenya OR Ghana OR South Africa OR Senegal OR Ethiopia news", market: "en-GB" },
+    { type: "bing", query: "African Union OR ECOWAS OR Africa development", market: "en-GB" },
+    { type: "bing", query: "site:africanews.com OR site:bbc.com/news/world/africa OR site:theafricareport.com", market: "en-GB" },
     { type: "feed", url: "https://www.africanews.com/feed/" },
     { type: "feed", url: "https://feeds.bbci.co.uk/news/world/africa/rss.xml" },
-    { type: "feed", url: "https://www.aljazeera.com/xml/rss/all.xml" },
   ],
   World: [
     { type: "bing", query: "world latest news", market: "en-GB" },
-    { type: "bing", query: "international news", market: "en-US" },
+    { type: "bing", query: "international news politics economy", market: "en-US" },
     { type: "feed", url: "https://feeds.bbci.co.uk/news/world/rss.xml" },
     { type: "feed", url: "https://www.aljazeera.com/xml/rss/all.xml" },
     { type: "feed", url: "https://www.france24.com/en/rss" },
@@ -66,8 +66,9 @@ const LOCAL_PATTERN = /\b(enugu|ezeagu|oghe|nsukka|nkanu|ninth mile|coal city)\b
 const NON_NEWS_PATTERN = /\b(live blog|live updates?|news bulletin|newspaper headlines?|news roundup|top \d+ news|where to read|what we know|explainer|opinion|editorial|review|quiz|podcast|watch:|video:|photos?:)\b/i;
 const BAD_IMAGE_PATTERN = /(?:^|[/_-])(logo|favicon|sprite|placeholder|default|avatar|icon|blank|pixel)(?:[/_.-]|$)|\.svg(?:$|\?)/i;
 const DEBUG = { raw: {}, rejections: {} };
-function reject(reason) {
-  DEBUG.rejections[reason] = (DEBUG.rejections[reason] || 0) + 1;
+function reject(category, reason) {
+  DEBUG.rejections[category] ??= {};
+  DEBUG.rejections[category][reason] = (DEBUG.rejections[category][reason] || 0) + 1;
   return null;
 }
 
@@ -301,7 +302,7 @@ async function collectRawCandidates(category) {
     seenTitles.add(titleKey);
     seenUrls.add(urlKey);
     return true;
-  }).slice(0, 20);
+  }).slice(0, 16);
   DEBUG.raw[category].afterFilter = filtered.length;
   return filtered;
 }
@@ -320,22 +321,25 @@ async function validatePhoto(imageUrl) {
 
 async function enrichCandidate(candidate, category) {
   try {
-    const response = await fetchWithRetry(candidate.url, { timeout: 20000 });
+    const candidateUrl = new URL(candidate.url);
+    if (/(?:^|\.)msn\.com$/i.test(candidateUrl.hostname)) return reject(category, "blocked-host-msn");
+    if (candidateUrl.protocol === "http:") candidateUrl.protocol = "https:";
+    const response = await fetchWithRetry(candidateUrl.href, { timeout: 20000 });
     const html = await response.text();
     const sourceUrl = response.url || candidate.url;
-    if (/\/(?:feed|rss)(?:\/|$)/i.test(new URL(sourceUrl).pathname)) return reject("feed-url");
+    if (/\/(?:feed|rss)(?:\/|$)/i.test(new URL(sourceUrl).pathname)) return reject(category, "feed-url");
     const articleText = extractArticleText(html);
-    if (articleText.length < MIN_ARTICLE_CHARACTERS) return reject(`short-text-${articleText.length}`);
+    if (articleText.length < MIN_ARTICLE_CHARACTERS) return reject(category, `short-text-${articleText.length}`);
     const rawImage = readMeta(html, "og:image") || readMeta(html, "twitter:image");
-    if (!rawImage) return reject("no-og-image");
+    if (!rawImage) return reject(category, "no-og-image");
     let imageUrl;
     try {
       imageUrl = new URL(rawImage, sourceUrl).href;
     } catch {
-      return reject("bad-image-url");
+      return reject(category, "bad-image-url");
     }
-    if (!isUsableImageUrl(imageUrl)) return reject("unusable-image-url");
-    if (!(await validatePhoto(imageUrl))) return reject("photo-download-failed");
+    if (!isUsableImageUrl(imageUrl)) return reject(category, "unusable-image-url");
+    if (!(await validatePhoto(imageUrl))) return reject(category, "photo-download-failed");
     return {
       category,
       title: candidate.title,
@@ -348,7 +352,7 @@ async function enrichCandidate(candidate, category) {
       imageAlt: readMeta(html, "og:image:alt") || readMeta(html, "twitter:image:alt"),
     };
   } catch (error) {
-    return reject(`page-${(error?.cause?.code || error?.message || "error").toString().slice(0, 60)}`);
+    return reject(category, `page-${(error?.cause?.code || error?.message || "error").toString().slice(0, 60)}`);
   }
 }
 
@@ -368,16 +372,21 @@ async function mapWithConcurrency(items, limit, mapper) {
 
 async function getCandidates(category) {
   const raw = await collectRawCandidates(category);
-  const enriched = await mapWithConcurrency(raw, 5, (candidate) => enrichCandidate(candidate, category));
   const seenSources = new Set();
   const seenPhotos = new Set();
-  return enriched.filter((candidate) => {
-    if (!candidate) return false;
-    if (seenSources.has(candidate.sourceUrl) || seenPhotos.has(candidate.imageUrl)) return false;
-    seenSources.add(candidate.sourceUrl);
-    seenPhotos.add(candidate.imageUrl);
-    return true;
-  }).slice(0, MAX_CANDIDATES_PER_CATEGORY);
+  const verified = [];
+  for (let start = 0; start < raw.length && verified.length < MAX_CANDIDATES_PER_CATEGORY; start += 5) {
+    const batch = raw.slice(start, start + 5);
+    const enriched = await mapWithConcurrency(batch, 5, (candidate) => enrichCandidate(candidate, category));
+    for (const candidate of enriched) {
+      if (!candidate) continue;
+      if (seenSources.has(candidate.sourceUrl) || seenPhotos.has(candidate.imageUrl)) continue;
+      seenSources.add(candidate.sourceUrl);
+      seenPhotos.add(candidate.imageUrl);
+      verified.push(candidate);
+    }
+  }
+  return verified.slice(0, MAX_CANDIDATES_PER_CATEGORY);
 }
 
 function countWords(value) {
@@ -536,7 +545,7 @@ const grouped = await Promise.all(CATEGORIES.map(async (category) => [
 const candidates = Object.fromEntries(grouped);
 for (const category of CATEGORIES) {
   console.log(`${category}: ${candidates[category].length} verified candidates with full text and photos.`);
-  console.log(`::notice title=DEBUG ${category}::${JSON.stringify({ raw: DEBUG.raw[category], rejections: DEBUG.rejections })}`);
+  console.log(`::notice title=DEBUG ${category}::${JSON.stringify({ raw: DEBUG.raw[category], rejections: DEBUG.rejections[category], verified: candidates[category].length })}`);
   if (candidates[category].length < 2) {
     console.log(`::error title=NEWS PIPELINE::Not enough verified candidates for ${category}. Debug: ${JSON.stringify({ raw: DEBUG.raw, rejections: DEBUG.rejections })}`);
     throw new Error(`Not enough recent reporting with usable photos for ${category}; refusing to publish without real images.`);
