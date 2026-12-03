@@ -51,7 +51,9 @@ const CATEGORY_SOURCES = {
     { type: "bing", query: "Kenya news", market: "en-GB" },
     { type: "bing", query: "South Africa news", market: "en-GB" },
     { type: "bing", query: "Ghana OR Senegal OR Egypt OR Ethiopia news", market: "en-GB" },
+    { type: "bing", query: "Ethiopia OR Uganda OR Tanzania news", market: "en-GB" },
     { type: "bing", query: "African Union OR ECOWAS development", market: "en-GB" },
+    { type: "bing", query: "site:africanews.com OR site:theafricareport.com OR site:allafrica.com", market: "en-GB" },
   ],
   World: [
     { type: "bing", query: "world latest news", market: "en-GB" },
@@ -200,6 +202,29 @@ function isLikelyNewsStory(candidate) {
   return true;
 }
 
+const TITLE_STOP_WORDS = new Set(["about","after","amid","and","are","as","at","be","been","before","but","by","for","from","has","have","how","in","into","is","it","its","news","of","on","or","over","says","than","that","the","their","this","to","was","were","what","when","where","which","who","why","will","with"]);
+
+function titleTokens(value = "") {
+  return new Set(
+    value.toLowerCase()
+      .normalize("NFKD")
+      .replace(/[^a-z0-9]+/g, " ")
+      .split(" ")
+      .filter((word) => word.length > 2 && !TITLE_STOP_WORDS.has(word)),
+  );
+}
+
+function titleMatches(candidateTitle, pageTitle) {
+  const candidateTokens = titleTokens(candidateTitle);
+  const pageTokens = titleTokens(pageTitle);
+  if (!candidateTokens.size || !pageTokens.size) return false;
+  let shared = 0;
+  for (const token of candidateTokens) {
+    if (pageTokens.has(token)) shared += 1;
+  }
+  return shared >= Math.max(1, Math.ceil(Math.min(candidateTokens.size, pageTokens.size) * 0.35));
+}
+
 function isUsableImageUrl(value) {
   if (!value?.startsWith("https://")) return false;
   try {
@@ -346,10 +371,12 @@ async function enrichCandidate(candidate, category) {
     const response = await fetchWithRetry(candidateUrl.href, { timeout: 20000 });
     const html = await response.text();
     const sourceUrl = response.url || candidate.url;
+    const pageTitle = readMeta(html, "og:title") || (html.match(/<title[^>]*>([\s\S]*?)<\/title>/i)?.[1] ?? "");
+    if (!titleMatches(candidate.title, pageTitle)) return reject(category, "title-mismatch");
     DEBUG.samples ??= {};
     DEBUG.samples[category] ??= [];
     if (DEBUG.samples[category].length < 16) {
-      DEBUG.samples[category].push({ url: candidate.url, final: sourceUrl, status: response.status, length: html.length, title: (readMeta(html, "og:title") || "").slice(0, 80) });
+      DEBUG.samples[category].push({ url: candidate.url, final: sourceUrl, status: response.status, length: html.length, title: pageTitle.slice(0, 80) });
     }
     if (/\/(?:feed|rss)(?:\/|$)/i.test(new URL(sourceUrl).pathname)) return reject(category, "feed-url");
     const articleText = extractArticleText(html);
