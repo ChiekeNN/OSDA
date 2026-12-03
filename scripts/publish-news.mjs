@@ -113,6 +113,18 @@ function readMeta(html, property) {
   return "";
 }
 
+function readEnclosureImage(xml = "") {
+  const enclosures = [...xml.matchAll(/<enclosure\b[^>]*>/gi)].map((match) => match[0]);
+  for (const enclosure of enclosures) {
+    if (/type="image\//i.test(enclosure)) {
+      const url = enclosure.match(/url="([^"]+)"/i)?.[1] || enclosure.match(/url='([^']+)'/i)?.[1];
+      if (url) return decodeEntities(url);
+    }
+  }
+  const media = xml.match(/<media:content\b[^>]*url="([^"]+)"[^>]*>/i);
+  return media ? decodeEntities(media[1]) : "";
+}
+
 function localDate() {
   const parts = new Intl.DateTimeFormat("en-CA", {
     timeZone: "Africa/Lagos",
@@ -143,7 +155,10 @@ function extractArticleText(html = "") {
       // Fall back to visible page text when structured data is not valid JSON.
     }
   }
-  return html
+  const blocks = [...html.matchAll(/<(?:p|div|section|article)\b[^>]*(?:class|data-component)="[^"]*(?:paragraph|text-block|article-body|story-body|entry-content|article__body|article-content)[^"]*"[^>]*>([\s\S]*?)<\/(?:p|div|section|article)>/gi)]
+    .map((match) => cleanMarkup(match[1]))
+    .filter((line) => line.length > 55);
+  const text = blocks.length ? blocks.join(" ") : html
     .replace(/<script\b[^>]*>[\s\S]*?<\/script>/gi, " ")
     .replace(/<style\b[^>]*>[\s\S]*?<\/style>/gi, " ")
     .replace(/<nav\b[^>]*>[\s\S]*?<\/nav>/gi, " ")
@@ -153,10 +168,8 @@ function extractArticleText(html = "") {
     .split("\n")
     .map((line) => cleanMarkup(line))
     .filter((line) => line.length > 55)
-    .join(" ")
-    .replace(/\s+/g, " ")
-    .trim()
-    .slice(0, 6000);
+    .join(" ");
+  return text.replace(/\s+/g, " ").trim().slice(0, 6000);
 }
 
 function friendlySource(url) {
@@ -227,6 +240,7 @@ function readFeedItems(xml) {
       link: readTag(item, "link"),
       description: readTag(item, "description"),
       source: readTag(item, "source"),
+      feedImage: readEnclosureImage(item),
       publishedAt: readTag(item, "pubDate") || readTag(item, "dc:date"),
     };
   });
@@ -330,7 +344,7 @@ async function enrichCandidate(candidate, category) {
     if (/\/(?:feed|rss)(?:\/|$)/i.test(new URL(sourceUrl).pathname)) return reject(category, "feed-url");
     const articleText = extractArticleText(html);
     if (articleText.length < MIN_ARTICLE_CHARACTERS) return reject(category, `short-text-${articleText.length}`);
-    const rawImage = readMeta(html, "og:image") || readMeta(html, "twitter:image");
+    const rawImage = readMeta(html, "og:image") || readMeta(html, "twitter:image") || candidate.feedImage;
     if (!rawImage) return reject(category, "no-og-image");
     let imageUrl;
     try {
