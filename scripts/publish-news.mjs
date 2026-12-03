@@ -512,7 +512,7 @@ async function downloadNewsPhoto(article) {
 const date = localDate();
 const existing = JSON.parse(await readFile(NEWS_FILE, "utf8"));
 const todaysCategories = new Set(existing.filter((article) => article.publishedAt === date).map((article) => article.category));
-if (CATEGORIES.every((category) => todaysCategories.has(category))) {
+if (process.env.NEWS_DRY_RUN !== "1" && CATEGORIES.every((category) => todaysCategories.has(category))) {
   console.log(`An issue for ${date} already exists; no duplicate will be generated.`);
   process.exit(0);
 }
@@ -533,7 +533,7 @@ for (const category of CATEGORIES) {
 if (process.env.NEWS_DRY_RUN === "1") {
   for (const category of CATEGORIES) {
     for (const candidate of candidates[category]) {
-      console.log(`VERIFIED ${category} | ${candidate.source} | ${candidate.title} | text=${candidate.articleText.length} | ${candidate.sourceUrl} | ${candidate.imageUrl}`);
+      console.log(`::notice title=VERIFIED ${category}::${candidate.source} | ${candidate.title} | text=${candidate.articleText.length} | ${candidate.sourceUrl} | ${candidate.imageUrl}`);
     }
   }
   console.log("Dry run complete; no articles were generated and no files were changed.");
