@@ -313,6 +313,18 @@ for (const category of CATEGORIES) {
   }
 }
 
+const first = candidates[CATEGORIES[0]][0];
+if (first) {
+  const r = await fetch(first.sourceUrl || first.url, { redirect: "follow", headers: { "user-agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0 Safari/537.36" }, signal: AbortSignal.timeout(20000) });
+  const html = await r.text();
+  console.log(`::notice title=Google page::status=${r.status} final=${r.url} len=${html.length} head=${JSON.stringify(html.slice(0, 500))}`);
+  const hrefs = [...html.matchAll(/href=["']([^"']+)/gi)].map(m=>m[1]).filter(u=>u.startsWith("http") && !u.includes("google")).slice(0,20);
+  console.log(`::notice title=Google hrefs::${JSON.stringify(hrefs)}`);
+  const canon = [...html.matchAll(/<link[^>]+rel=["']canonical["'][^>]*>/gi)].map(m=>m[0]);
+  console.log(`::notice title=Canonical::${JSON.stringify(canon)}`);
+  const refresh = html.match(/<meta[^>]+http-equiv=["']?refresh[^>]*>/i);
+  console.log(`::notice title=Refresh::${refresh ? refresh[0] : "none"}`);
+}
 for (const category of CATEGORIES) {
   for (const c of candidates[category]) {
     console.log(`::notice title=Candidate::${category} | text=${(c.articleText||"").length} | image=${c.imageUrl || "NONE"} | source=${c.sourceUrl || c.url}`);
