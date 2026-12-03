@@ -20,12 +20,12 @@ function TrusteeCard({
           src={image}
           alt={`Portrait of ${name}`}
           loading="lazy"
-          className="h-72 w-full bg-sand object-cover object-top"
+          className="aspect-[4/5] w-full bg-sand object-cover"
         />
       ) : (
         <div
           aria-label="No portrait provided for the Owe representative"
-          className="flex h-72 items-center justify-center bg-sand font-display text-5xl font-semibold text-pine/40"
+          className="flex aspect-[4/5] items-center justify-center bg-sand font-display text-5xl font-semibold text-pine/40"
         >
           {community.slice(0, 1).toUpperCase()}
         </div>
@@ -86,7 +86,7 @@ export default function BoardOfTrustees() {
                 src={BOARD_SECRETARY.image}
                 alt={`Portrait of ${BOARD_SECRETARY.name}`}
                 loading="lazy"
-                className="h-72 w-full object-cover object-top md:h-full"
+                className="h-72 w-full object-cover md:h-full"
               />
             </div>
             <div className="flex flex-col justify-center px-7 py-9 md:col-span-8 md:px-12">
