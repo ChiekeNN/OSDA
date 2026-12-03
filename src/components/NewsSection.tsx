@@ -2,10 +2,10 @@ import { Link } from "react-router-dom";
 import Reveal from "./Reveal";
 import NewsCard, { formatNewsDate } from "./NewsCard";
 import { ArrowRight } from "./icons";
-import { newsArticles } from "../data/news";
+import { homepageNewsArticles } from "../data/news";
 
 export default function NewsSection() {
-  const homeStories = newsArticles.slice(0, 12);
+  const homeStories = homepageNewsArticles;
   const newestDate = homeStories[0]?.publishedAt;
 
   return (
@@ -19,7 +19,7 @@ export default function NewsSection() {
                 News from home <span className="italic text-pine">and beyond.</span>
               </h2>
               <p className="mt-4 max-w-2xl leading-relaxed text-ink/60">
-                Twelve recent stories with related photographs from Enugu, Nigeria, Africa and around the world.
+                Recent stories with related photographs from Enugu, Nigeria, Africa and around the world.
               </p>
             </div>
             <Link to="/news" className="btn btn-line w-fit">
@@ -39,7 +39,7 @@ export default function NewsSection() {
 
         {newestDate && (
           <p className="mt-9 text-[10px] font-semibold uppercase tracking-[0.18em] text-ink/40">
-            Showing the 12 most recent stories · updated {formatNewsDate(newestDate)} · previous stories remain in the archive
+            Showing {homeStories.length} recent {homeStories.length === 1 ? "story" : "stories"} · updated {formatNewsDate(newestDate)} · previous stories remain in the archive
           </p>
         )}
       </div>
