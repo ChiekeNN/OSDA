@@ -65,6 +65,11 @@ const CATEGORY_SOURCES = {
 const LOCAL_PATTERN = /\b(enugu|ezeagu|oghe|nsukka|nkanu|ninth mile|coal city)\b/i;
 const NON_NEWS_PATTERN = /\b(live blog|live updates?|news bulletin|newspaper headlines?|news roundup|top \d+ news|where to read|what we know|explainer|opinion|editorial|review|quiz|podcast|watch:|video:|photos?:)\b/i;
 const BAD_IMAGE_PATTERN = /(?:^|[/_-])(logo|favicon|sprite|placeholder|default|avatar|icon|blank|pixel)(?:[/_.-]|$)|\.svg(?:$|\?)/i;
+const DEBUG = { raw: {}, rejections: {} };
+function reject(reason) {
+  DEBUG.rejections[reason] = (DEBUG.rejections[reason] || 0) + 1;
+  return null;
+}
 
 function decodeEntities(value = "") {
   return value
@@ -265,6 +270,7 @@ async function collectFeedCandidates(source, category) {
 
 async function collectRawCandidates(category) {
   const collected = [];
+  DEBUG.raw[category] = { collected: 0, filtered: 0 };
   for (const source of CATEGORY_SOURCES[category]) {
     try {
       const items = source.type === "bing"
@@ -275,10 +281,12 @@ async function collectRawCandidates(category) {
       console.warn(`Could not read ${source.type === "bing" ? source.query : source.url}: ${error.message}`);
     }
   }
+  DEBUG.raw[category].collected = collected.length;
   const seenTitles = new Set();
   const seenUrls = new Set();
-  return collected.filter((candidate) => {
-    if (!candidate.url?.startsWith("http") || !candidate.title || !isRecent(candidate.publishedAt)) return false;
+  const filtered = collected.filter((candidate) => {
+    if (!candidate.url?.startsWith("http") || !candidate.title) { DEBUG.raw[category].filtered += 1; return false; }
+    if (!isRecent(candidate.publishedAt)) return false;
     if (category === "Enugu & Region" && !LOCAL_PATTERN.test(`${candidate.title} ${candidate.description}`)) return false;
     if (!isLikelyNewsStory(candidate)) return false;
     const titleKey = candidate.title.toLowerCase().replace(/[^a-z0-9]+/g, " ").trim();
@@ -294,6 +302,8 @@ async function collectRawCandidates(category) {
     seenUrls.add(urlKey);
     return true;
   }).slice(0, 20);
+  DEBUG.raw[category].afterFilter = filtered.length;
+  return filtered;
 }
 
 async function validatePhoto(imageUrl) {
@@ -313,18 +323,19 @@ async function enrichCandidate(candidate, category) {
     const response = await fetchWithRetry(candidate.url, { timeout: 20000 });
     const html = await response.text();
     const sourceUrl = response.url || candidate.url;
-    if (/\/(?:feed|rss)(?:\/|$)/i.test(new URL(sourceUrl).pathname)) return null;
+    if (/\/(?:feed|rss)(?:\/|$)/i.test(new URL(sourceUrl).pathname)) return reject("feed-url");
     const articleText = extractArticleText(html);
-    if (articleText.length < MIN_ARTICLE_CHARACTERS) return null;
+    if (articleText.length < MIN_ARTICLE_CHARACTERS) return reject(`short-text-${articleText.length}`);
     const rawImage = readMeta(html, "og:image") || readMeta(html, "twitter:image");
-    if (!rawImage) return null;
+    if (!rawImage) return reject("no-og-image");
     let imageUrl;
     try {
       imageUrl = new URL(rawImage, sourceUrl).href;
     } catch {
-      return null;
+      return reject("bad-image-url");
     }
-    if (!isUsableImageUrl(imageUrl) || !(await validatePhoto(imageUrl))) return null;
+    if (!isUsableImageUrl(imageUrl)) return reject("unusable-image-url");
+    if (!(await validatePhoto(imageUrl))) return reject("photo-download-failed");
     return {
       category,
       title: candidate.title,
@@ -336,8 +347,8 @@ async function enrichCandidate(candidate, category) {
       imageUrl,
       imageAlt: readMeta(html, "og:image:alt") || readMeta(html, "twitter:image:alt"),
     };
-  } catch {
-    return null;
+  } catch (error) {
+    return reject(`page-${(error?.cause?.code || error?.message || "error").toString().slice(0, 60)}`);
   }
 }
 
@@ -531,6 +542,7 @@ for (const category of CATEGORIES) {
 }
 
 if (process.env.NEWS_DRY_RUN === "1") {
+  console.log(`::notice title=DEBUG SUMMARY::${JSON.stringify({ raw: DEBUG.raw, rejections: DEBUG.rejections })}`);
   for (const category of CATEGORIES) {
     for (const candidate of candidates[category]) {
       console.log(`::notice title=VERIFIED ${category}::${candidate.source} | ${candidate.title} | text=${candidate.articleText.length} | ${candidate.sourceUrl} | ${candidate.imageUrl}`);
