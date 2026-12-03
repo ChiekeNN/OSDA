@@ -536,7 +536,9 @@ const grouped = await Promise.all(CATEGORIES.map(async (category) => [
 const candidates = Object.fromEntries(grouped);
 for (const category of CATEGORIES) {
   console.log(`${category}: ${candidates[category].length} verified candidates with full text and photos.`);
+  console.log(`::notice title=DEBUG ${category}::${JSON.stringify({ raw: DEBUG.raw[category], rejections: DEBUG.rejections })}`);
   if (candidates[category].length < 2) {
+    console.log(`::error title=NEWS PIPELINE::Not enough verified candidates for ${category}. Debug: ${JSON.stringify({ raw: DEBUG.raw, rejections: DEBUG.rejections })}`);
     throw new Error(`Not enough recent reporting with usable photos for ${category}; refusing to publish without real images.`);
   }
 }
