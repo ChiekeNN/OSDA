@@ -14,12 +14,15 @@ jobs:
         with:
           node-version: 22
       - run: npm ci
-      - name: Run publisher with a placeholder key to expose failure point
+      - name: Run publisher past the existing-edition guard with placeholder key
         run: |
+          cp src/data/news.json /tmp/news.json.bak
+          node -e "const fs=require('fs');const d=JSON.parse(fs.readFileSync('src/data/news.json'));d.forEach(a=>a.publishedAt='2026-10-30');fs.writeFileSync('src/data/news.json',JSON.stringify(d))"
           set +e
           OPENAI_API_KEY=diagnostic-placeholder npm run news:publish > /tmp/news-output.txt 2>&1
           code=$?
+          cp /tmp/news.json.bak src/data/news.json
           echo "exit=$code"
-          tail -c 6000 /tmp/news-output.txt | sed 's/%/%25/g; s/\r/%0D/g' | awk '{printf "%%0A%s", $0}' > /tmp/news-escaped.txt
+          tail -c 9000 /tmp/news-output.txt | sed 's/%/%25/g; s/\r/%0D/g' | awk '{printf "%%0A%s", $0}' > /tmp/news-escaped.txt
           echo "::notice title=Publisher diagnostic (exit $code)::$(cat /tmp/news-escaped.txt)"
           exit 0
