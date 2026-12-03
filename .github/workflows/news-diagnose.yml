@@ -13,16 +13,23 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: 22
-      - run: npm ci
-      - name: Run publisher past the existing-edition guard with placeholder key
+      - name: Validate configured OpenAI credential with a minimal request
+        env:
+          OPENAI_API_KEY: ${{ secrets.OPENAI_API_KEY }}
         run: |
-          cp src/data/news.json /tmp/news.json.bak
-          node -e "const fs=require('fs');const d=JSON.parse(fs.readFileSync('src/data/news.json'));d.forEach(a=>a.publishedAt='2026-10-30');fs.writeFileSync('src/data/news.json',JSON.stringify(d))"
-          set +e
-          OPENAI_API_KEY=diagnostic-placeholder npm run news:publish > /tmp/news-output.txt 2>&1
-          code=$?
-          cp /tmp/news.json.bak src/data/news.json
-          echo "exit=$code"
-          tail -c 9000 /tmp/news-output.txt | sed 's/%/%25/g; s/\r/%0D/g' | awk '{printf "%%0A%s", $0}' > /tmp/news-escaped.txt
-          echo "::notice title=Publisher diagnostic (exit $code)::$(cat /tmp/news-escaped.txt)"
-          exit 0
+          node --input-type=module - <<'EOF'
+          const key = process.env.OPENAI_API_KEY || "";
+          if (!key) {
+            console.log("::notice title=OpenAI credential::MISSING - the OPENAI_API_KEY secret is not configured");
+            process.exit(0);
+          }
+          const response = await fetch("https://api.openai.com/v1/chat/completions", {
+            method: "POST",
+            headers: { authorization: `Bearer ${key}`, "content-type": "application/json" },
+            body: JSON.stringify({ model: "gpt-4o-mini", max_tokens: 1, messages: [{ role: "user", content: "Reply OK" }] }),
+            signal: AbortSignal.timeout(60000),
+          });
+          let code = "none";
+          try { const data = await response.json(); code = data?.error?.code || data?.error?.type || (response.ok ? "ok" : "unknown"); } catch {}
+          console.log(`::notice title=OpenAI credential::present=true http=${response.status} result=${code}`);
+          EOF
