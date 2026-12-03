@@ -48,11 +48,10 @@ const CATEGORY_SOURCES = {
     { type: "feed", url: "https://www.vanguardngr.com/feed/" },
   ],
   Africa: [
-    { type: "bing", query: "Kenya OR Ghana OR South Africa OR Senegal OR Ethiopia news", market: "en-GB" },
-    { type: "bing", query: "African Union OR ECOWAS OR Africa development", market: "en-GB" },
-    { type: "bing", query: "site:africanews.com OR site:bbc.com/news/world/africa OR site:theafricareport.com", market: "en-GB" },
-    { type: "feed", url: "https://www.africanews.com/feed/" },
-    { type: "feed", url: "https://feeds.bbci.co.uk/news/world/africa/rss.xml" },
+    { type: "bing", query: "Kenya news", market: "en-GB" },
+    { type: "bing", query: "South Africa news", market: "en-GB" },
+    { type: "bing", query: "Ghana OR Senegal OR Egypt OR Ethiopia news", market: "en-GB" },
+    { type: "bing", query: "African Union OR ECOWAS development", market: "en-GB" },
   ],
   World: [
     { type: "bing", query: "world latest news", market: "en-GB" },
@@ -251,8 +250,14 @@ async function collectSearchCandidates(source) {
   feedUrl.searchParams.set("q", source.query);
   feedUrl.searchParams.set("format", "rss");
   feedUrl.searchParams.set("mkt", source.market);
-  const response = await fetchWithRetry(feedUrl.href);
-  const items = readFeedItems(await response.text());
+  let items = [];
+  for (let attempt = 0; attempt < 2 && items.length === 0; attempt += 1) {
+    const response = await fetchWithRetry(feedUrl.href);
+    items = readFeedItems(await response.text());
+    if (items.length === 0) {
+      await new Promise((resolve) => setTimeout(resolve, 1500));
+    }
+  }
   return items.map((item) => {
     let directUrl = "";
     try {
@@ -557,11 +562,10 @@ if (process.env.NEWS_DRY_RUN !== "1" && CATEGORIES.every((category) => todaysCat
 }
 
 console.log(`Collecting candidate reporting for the ${date} OSDA news edition.`);
-const grouped = await Promise.all(CATEGORIES.map(async (category) => [
-  category,
-  await getCandidates(category),
-]));
-const candidates = Object.fromEntries(grouped);
+const candidates = {};
+for (const category of CATEGORIES) {
+  candidates[category] = await getCandidates(category);
+}
 for (const category of CATEGORIES) {
   console.log(`${category}: ${candidates[category].length} verified candidates with full text and photos.`);
   console.log(`::notice title=DEBUG ${category}::${JSON.stringify({ raw: DEBUG.raw[category], rejections: DEBUG.rejections[category], verified: candidates[category].length, samples: DEBUG.samples?.[category] })}`);
